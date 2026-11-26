@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Service Manager</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --text:#1d2329; --muted:#6b7480; --ok:#1f8a4c; --warn:#b7791f; --bad:#c53030; --off:#8a939d; --accent:#2b5fd9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 "Segoe UI", "Malgun Gothic", system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0 auto 0 0; }
+  header .meta { color:var(--muted); font-size:12px; }
+  main { padding:16px 20px 60px; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:6px; padding:5px 10px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:#b9c0c8; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--bad); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; background:#fafbfc; }
+  tr:last-child td { border-bottom:0; }
+  td.port { font-variant-numeric: tabular-nums; white-space:nowrap; }
+  .name { font-weight:600; }
+  .desc, .sub { color:var(--muted); font-size:12px; }
+  .note { color:var(--warn); font-size:12px; margin-top:3px; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .b-running { background:#e6f4ec; color:var(--ok); }
+  .b-starting, .b-stopping { background:#fdf3e1; color:var(--warn); }
+  .b-stopped { background:#eef0f2; color:var(--off); }
+  .b-disabled { background:#eef0f2; color:#b0b6bd; }
+  .b-conflict { background:#fde8e8; color:var(--bad); }
+  .actions { white-space:nowrap; display:flex; gap:4px; flex-wrap:nowrap; }
+  .banner { background:#fde8e8; border:1px solid #f5c2c2; color:#7b1d1d; border-radius:8px; padding:10px 14px; margin-bottom:12px; }
+  .banner button { margin-left:8px; }
+  .restart { color:var(--warn); font-size:12px; font-weight:600; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  dialog { border:1px solid var(--line); border-radius:10px; padding:0; width:min(760px, 94vw); }
+  dialog::backdrop { background:rgba(20,25,30,.35); }
+  .dlg-head { padding:12px 16px; border-bottom:1px solid var(--line); font-weight:600; display:flex; justify-content:space-between; align-items:center; }
+  .dlg-body { padding:14px 16px; max-height:70vh; overflow:auto; }
+  .dlg-foot { padding:10px 16px; border-top:1px solid var(--line); display:flex; gap:8px; justify-content:flex-end; }
+  .grid { display:grid; grid-template-columns: 130px 1fr; gap:8px 12px; align-items:center; }
+  .grid label { color:var(--muted); font-size:12px; }
+  .grid input[type=text], .grid input[type=number], .grid select, .grid textarea { width:100%; font:13px Consolas, "D2Coding", monospace; padding:5px 7px; border:1px solid var(--line); border-radius:5px; }
+  .grid textarea { min-height:54px; resize:vertical; }
+  .hint { grid-column: 2; color:var(--muted); font-size:12px; margin-top:-4px; }
+  .err { white-space:pre-wrap; color:var(--bad); margin-top:10px; }
+  pre.log { background:#111418; color:#d7dde3; font:12px/1.4 Consolas, "D2Coding", monospace; padding:12px; margin:0; max-height:60vh; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#1d2329; color:#fff; padding:9px 14px; border-radius:8px; display:none; max-width:80vw; white-space:pre-wrap; z-index:20; }
+  #toast.bad { background:var(--bad); }
+  /* 한 줄 유지: 동작 버튼·상태·주소·머리글 버튼은 줄바꿈하지 않고, 좁은 화면에서는 표를 가로로 스크롤한다 */
+  header { flex-wrap:wrap; }
+  header button, button, .badge { white-space:nowrap; }
+  .tablewrap { overflow-x:auto; border-radius:8px; }
+  .tablewrap table { min-width:1100px; }
+  #rows td:nth-child(2), #rows td:nth-child(3), #rows td:nth-child(4), #rows td:nth-child(5) { white-space:nowrap; }
+  #rows td:first-child { min-width:380px; }
+  #rows td:first-child > .name, #rows td a { white-space:nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Service Manager</h1>
+  <span class="meta" id="meta"></span>
+  <button id="btnAdd" class="primary">서비스 추가</button>
+  <button id="btnStopAll" class="danger">전체 종료</button>
+  <button id="btnRestartMgr" title="services.json·코드 변경 반영. 띄워 둔 서비스는 그대로 둡니다">관리 서버 재시작</button>
+</header>
+<main>
+  <div id="banners"></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>서비스</th><th>포트</th><th>상태</th><th>주소</th><th>동작</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+</main>
+
+<dialog id="dlgEdit">
+  <form method="dialog" id="formEdit">
+    <div class="dlg-head"><span id="editTitle">서비스</span><button value="cancel" type="button" data-close>닫기</button></div>
+    <div class="dlg-body">
+      <div class="grid">
+        <label>id</label><input type="text" name="id" required placeholder="soolb">
+        <label>이름</label><input type="text" name="name" required>
+        <label>설명</label><input type="text" name="desc">
+        <label>서브도메인</label><input type="text" name="subdomain" placeholder="터널 주소 앞부분 (없으면 비움)">
+        <label>종류</label>
+        <select name="type">
+          <option value="process">process — 계속 실행되는 프로그램 (PID로 관리)</option>
+          <option value="command">command — 시작/종료 명령이 따로 있음 (docker, pg_ctl)</option>
+        </select>
+        <label>포트</label>
+        <div style="display:flex; gap:6px;">
+          <input type="number" name="port" min="1" max="65535" placeholder="없으면 비움" style="width:140px">
+          <select name="protocol" style="width:90px"><option value="tcp">tcp</option><option value="udp">udp</option></select>
+          <button type="button" id="btnSuggest">빈 포트 추천</button>
+        </div>
+        <label>실행 폴더</label><input type="text" name="cwd" placeholder="{WORKS}\my-project">
+        <label>시작 명령</label><textarea name="start" placeholder='"{NODE}\node.exe" server.js --port {port}'></textarea>
+        <div class="hint">{port} 이 서비스 포트 · {port:id} 다른 서비스 포트 · {WORKS} {NODE} {PY314} 등 변수 · {file:경로} 파일 내용(비밀번호)</div>
+        <label>종료 명령</label><textarea name="stop" placeholder="command 형만 (예: docker compose down)"></textarea>
+        <label>상태 확인 명령</label><input type="text" name="status" placeholder="포트 없는 command 형만. exit 0 이면 실행 중">
+        <label>사전 명령</label><textarea name="preStart" placeholder="시작 전에 차례로 실행 (한 줄에 하나)"></textarea>
+        <label>종료 후 명령</label><textarea name="postStop" placeholder="종료 뒤 실행 (한 줄에 하나)"></textarea>
+        <label>환경변수</label><textarea name="env" placeholder="API_BASE=http://127.0.0.1:{port:soolb}&#10;PATH+={NODE}"></textarea>
+        <div class="hint">KEY=값 (한 줄에 하나). KEY+ 는 기존 값 앞에 덧붙임 (PATH+)</div>
+        <label>의존 서비스</label><input type="text" name="dependsOn" placeholder="먼저 띄울 서비스 id, 쉼표로 구분">
+        <label>시작 대기(초)</label><input type="number" name="startTimeout" min="5" max="900" value="120">
+        <label>메모</label><input type="text" name="note">
+        <label>옵션</label>
+        <div>
+          <label><input type="checkbox" name="http"> 웹 화면 있음</label> &nbsp;
+          <label><input type="checkbox" name="window"> 별도 콘솔 창으로 띄움</label> &nbsp;
+          <label><input type="checkbox" name="enabled" checked> 사용</label>
+        </div>
+      </div>
+      <div class="err" id="editErr"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="danger" id="btnDelete" style="margin-right:auto">삭제</button>
+      <button type="button" data-close>취소</button>
+      <button type="submit" class="primary">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgLog">
+  <div class="dlg-head"><span id="logTitle">로그</span>
+    <span><button type="button" id="btnLogPrev">이전 실행</button> <button type="button" id="btnLogRefresh">새로고침</button> <button type="button" data-close>닫기</button></span></div>
+  <pre class="log" id="logBody"></pre>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+const H = { 'content-type': 'application/json', 'x-service-manager': '1' };
+let data = null, editingId = null, logId = null;
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const LABEL = { running:'실행 중', starting:'시작 중', stopping:'종료 중', stopped:'중지', disabled:'사용 안 함', conflict:'포트 충돌' };
+
+function toast(msg, bad) {
+  const t = $('#toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.style.display = 'block';
+  clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), bad ? 8000 : 3000);
+}
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: H, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || r.statusText); e.data = j; throw e; }
+  return j;
+}
+
+async function refresh() {
+  try { data = await api('GET', '/api/status'); render(); }
+  catch (e) { $('#meta').textContent = '관리 서버 연결 끊김: ' + e.message; }
+}
+
+function render() {
+  const d = data;
+  $('#meta').textContent = `관리 서버 127.0.0.1:${d.manager.port} · ${new Date(d.now).toLocaleTimeString()}`;
+  const banners = [];
+  for (const s of d.services) {
+    if (s.state.status === 'conflict') {
+      banners.push(`<div class="banner"><b>${esc(s.name)}</b>: 포트 ${s.port}/${s.protocol || 'tcp'} 를 관리 화면 밖의 프로세스가 쓰고 있습니다 — ${esc(s.state.portOwner.name)} (PID ${s.state.portOwner.pid})
+        <button data-kill="${s.port}" data-pid="${s.state.portOwner.pid}" data-proto="${s.protocol || 'tcp'}" data-pname="${esc(s.state.portOwner.name)}">그 프로세스 종료</button></div>`);
+    }
+  }
+  $('#banners').innerHTML = banners.join('');
+  $('#rows').innerHTML = d.services.map((s) => {
+    const st = s.state, status = st.status;
+    const run = status === 'running' || status === 'starting';
+    const transitional = status === 'starting' && st.busy || status === 'stopping';
+    const local = s.http && s.port ? `<a href="http://127.0.0.1:${s.port}" target="_blank">127.0.0.1:${s.port}</a>` : '';
+    const pub = s.subdomain ? `<div class="sub"><a href="https://${esc(s.subdomain)}.${esc(d.vars.DOMAIN || '')}" target="_blank">${esc(s.subdomain)}.${esc(d.vars.DOMAIN || '')}</a></div>` : '';
+    const deps = (s.dependsOn || []).length ? `<div class="sub">먼저 시작: ${esc(s.dependsOn.join(', '))}</div>` : '';
+    const refs = s.referencedBy.length ? `<div class="sub">이 포트를 쓰는 서비스: ${esc(s.referencedBy.join(', '))}</div>` : '';
+    const folder = s.cwdExists ? '' : `<div class="note">실행 폴더 없음</div>`;
+    return `<tr>
+      <td><div class="name">${esc(s.name)} <span class="sub">(${esc(s.id)})</span></div><div class="desc">${esc(s.desc)}</div>${deps}${refs}${folder}${s.note ? `<div class="note">${esc(s.note)}</div>` : ''}</td>
+      <td class="port">${s.port ?? '—'}${s.port ? `<span class="sub"> ${s.protocol || 'tcp'}</span>` : ''}</td>
+      <td><span class="badge b-${status}">${LABEL[status] || status}</span>
+          ${st.pid ? `<div class="sub">PID ${st.pid}</div>` : ''}
+          ${st.startedAt && run ? `<div class="sub">${new Date(st.startedAt).toLocaleString()}</div>` : ''}
+          ${st.restartNeeded ? `<div class="restart">설정 변경됨 — 재시작 필요</div>` : ''}</td>
+      <td>${local}${pub}</td>
+      <td><div class="actions">
+        <button data-act="start" data-id="${s.id}" ${run || transitional || status === 'disabled' ? 'disabled' : ''}>시작</button>
+        <button data-act="stop" data-id="${s.id}" ${!run || transitional ? 'disabled' : ''}>종료</button>
+        <button data-act="restart" data-id="${s.id}" ${!run || transitional ? 'disabled' : ''}>재시작</button>
+        <button data-log="${s.id}">로그</button>
+        <button data-edit="${s.id}">설정</button>
+      </div></td></tr>`;
+  }).join('');
+}
+
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.close !== undefined) { b.closest('dialog').close(); return; }
+  if (b.dataset.act) {
+    const id = b.dataset.id, act = b.dataset.act;
+    b.disabled = true;
+    toast(`${id}: ${act === 'start' ? '시작' : act === 'stop' ? '종료' : '재시작'} 요청…`);
+    try { await api('POST', `/api/services/${id}/${act}`); toast(`${id}: 완료`); }
+    catch (e) {
+      if (e.data && e.data.portOwner) {
+        if (confirm(`${e.message}\n\n이 프로세스를 종료하고 다시 시작할까요?`)) {
+          try { await api('POST', `/api/ports/${e.data.port}/kill`, { pid: e.data.portOwner.pid }); await api('POST', `/api/services/${id}/start`); toast(`${id}: 완료`); }
+          catch (e2) { toast(e2.message, true); }
+        }
+      } else toast(e.message, true);
+    }
+    refresh(); return;
+  }
+  if (b.dataset.kill) {
+    if (!confirm(`포트 ${b.dataset.kill} 를 쓰는 ${b.dataset.pname} (PID ${b.dataset.pid}) 와 그 자식 프로세스를 강제 종료합니다. 계속할까요?`)) return;
+    try { await api('POST', `/api/ports/${b.dataset.kill}/kill`, { pid: Number(b.dataset.pid), protocol: b.dataset.proto }); toast('종료했습니다'); }
+    catch (e) { toast(e.message, true); }
+    refresh(); return;
+  }
+  if (b.dataset.log) { openLog(b.dataset.log); return; }
+  if (b.dataset.edit) { openEdit(data.services.find((s) => s.id === b.dataset.edit)); return; }
+});
+
+$('#btnStopAll').onclick = async () => {
+  if (!confirm('실행 중인 서비스를 모두 종료할까요?')) return;
+  let r;
+  try { r = await api('POST', '/api/stop-all'); }
+  catch (e) { toast(e.message, true); return; }
+  if (!r.targets.length) { toast('실행 중인 서비스가 없습니다'); return; }
+  toast(`전체 종료 시작: ${r.targets.join(', ')} (차례로 끕니다)`);
+  refresh();
+  // 끝날 때까지 결과를 지켜본다 (화면 목록은 3초마다 따로 새로 고침)
+  for (let i = 0; i < 120; i++) {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    let s; try { s = await api('GET', '/api/stop-all'); } catch { continue; }
+    if (!s.running) {
+      const fails = Object.entries(s.result).filter(([, v]) => v !== 'stopped');
+      toast(fails.length ? '전체 종료 끝 — 실패: ' + fails.map(([k, v]) => `${k}: ${v}`).join(' / ') : '전체 종료 끝', fails.length > 0);
+      refresh();
+      return;
+    }
+  }
+};
+
+$('#btnRestartMgr').onclick = async () => {
+  try { await api('POST', '/api/manager/restart'); } catch {}
+  toast('관리 서버 재시작 중…');
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try { await api('GET', '/api/status'); location.reload(); return; } catch {}
+  }
+  toast('관리 서버가 다시 뜨지 않았습니다. start.bat 을 실행하세요', true);
+};
+
+// ---- 로그
+async function openLog(id, prev) {
+  logId = id; $('#logTitle').textContent = `${id} 로그${prev ? ' (이전 실행)' : ''}`;
+  const r = await api('GET', `/api/services/${id}/log${prev ? '?prev=1' : ''}`);
+  const body = $('#logBody'); body.textContent = r.log || '(로그 없음)';
+  if (!$('#dlgLog').open) $('#dlgLog').showModal();
+  body.scrollTop = body.scrollHeight;
+}
+$('#btnLogRefresh').onclick = () => openLog(logId);
+$('#btnLogPrev').onclick = () => openLog(logId, true);
+
+// ---- 추가·수정
+const F = $('#formEdit');
+function openEdit(s) {
+  editingId = s ? s.id : null;
+  $('#editTitle').textContent = s ? `설정: ${s.name}` : '서비스 추가';
+  $('#editErr').textContent = '';
+  $('#btnDelete').style.display = s ? '' : 'none';
+  const v = s || { type: 'process', protocol: 'tcp', enabled: true, http: true, startTimeout: 120, cwd: '{WORKS}\\' };
+  F.id.value = v.id || ''; F.name.value = v.name || ''; F.desc.value = v.desc || ''; F.subdomain.value = v.subdomain || '';
+  F.type.value = v.type || 'process'; F.port.value = v.port ?? ''; F.protocol.value = v.protocol || 'tcp';
+  F.cwd.value = v.cwd || ''; F.start.value = v.start || ''; F.stop.value = v.stop || ''; F.status.value = v.status || '';
+  F.preStart.value = (v.preStart || []).join('\n'); F.postStop.value = (v.postStop || []).join('\n');
+  F.env.value = Object.entries(v.env || {}).map(([k, x]) => `${k}=${x}`).join('\n');
+  F.dependsOn.value = (v.dependsOn || []).join(', '); F.startTimeout.value = v.startTimeout || 120; F.note.value = v.note || '';
+  F.http.checked = !!v.http; F.window.checked = !!v.window; F.enabled.checked = v.enabled !== false;
+  $('#dlgEdit').showModal();
+}
+$('#btnAdd').onclick = () => openEdit(null);
+$('#btnSuggest').onclick = async () => { const r = await api('GET', '/api/ports/suggest?from=4000'); F.port.value = r.port; };
+F.onsubmit = async (ev) => {
+  ev.preventDefault();
+  const body = {
+    id: F.id.value, name: F.name.value, desc: F.desc.value, subdomain: F.subdomain.value, type: F.type.value,
+    port: F.port.value === '' ? null : Number(F.port.value), protocol: F.protocol.value, cwd: F.cwd.value,
+    start: F.start.value, stop: F.stop.value, status: F.status.value, preStart: F.preStart.value, postStop: F.postStop.value,
+    env: F.env.value, dependsOn: F.dependsOn.value, startTimeout: Number(F.startTimeout.value), note: F.note.value,
+    http: F.http.checked, window: F.window.checked, enabled: F.enabled.checked,
+  };
+  try {
+    const r = editingId ? await api('PUT', `/api/services/${editingId}`, body) : await api('POST', '/api/services', body);
+    $('#dlgEdit').close();
+    toast(r.restartNeeded && r.restartNeeded.length ? `저장했습니다. 이 포트를 쓰는 서비스도 재시작하세요: ${r.restartNeeded.join(', ')}` : '저장했습니다');
+    refresh();
+  } catch (e) { $('#editErr').textContent = e.message; }
+};
+$('#btnDelete').onclick = async () => {
+  if (!editingId || !confirm(`'${editingId}' 를 목록에서 삭제할까요? (프로젝트 폴더는 그대로 둡니다)`)) return;
+  try { await api('DELETE', `/api/services/${editingId}`); $('#dlgEdit').close(); toast('삭제했습니다'); refresh(); }
+  catch (e) { $('#editErr').textContent = e.message; }
+};
+
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+</script>
+</body>
+</html>
