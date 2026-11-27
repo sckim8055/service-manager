@@ -368,16 +368,18 @@ async function startService(id, chain = []) {
     throw httpError(409, `포트 ${svc.port} 를 다른 프로세스가 쓰고 있습니다: ${cur.portOwner.name} (PID ${cur.portOwner.pid})`, { portOwner: cur.portOwner, port: svc.port });
   }
 
-  // 의존 서비스 먼저
-  for (const dep of svc.dependsOn || []) {
-    const r = await startService(dep, [...chain, id]);
-    const depSvc = loadConfig().services.find((s) => s.id === dep);
-    const ok = await waitFor(async () => (await statusOf(depSvc, loadConfig(), await portTable(), {})).status === 'running', depSvc.startTimeout || 120);
-    if (!ok) throw httpError(500, `의존 서비스 '${depSvc.name}' 가 ${depSvc.startTimeout || 120}초 안에 뜨지 않았습니다. 로그를 확인하세요`);
-    void r;
-  }
-
+  // 여기서부터 '시작 중' 으로 잠근다. 의존 서비스를 기다리는 동안 같은 서비스 시작 요청이 또 오면(버튼 두 번 등) 막는다.
+  // (예전에는 의존 서비스를 다 기다린 뒤에 잠가서, 두 요청이 모두 통과해 같은 서비스가 두 번 뜨고 관리 서버가 진 쪽 PID 를 기억했다 — 2026-11-27)
   busy[id] = 'starting';
+  try {
+    for (const dep of svc.dependsOn || []) {
+      await startService(dep, [...chain, id]);
+      const depSvc = loadConfig().services.find((s) => s.id === dep);
+      const ok = await waitFor(async () => (await statusOf(depSvc, loadConfig(), await portTable(), {})).status === 'running', depSvc.startTimeout || 120);
+      if (!ok) throw httpError(500, `의존 서비스 '${depSvc.name}' 가 ${depSvc.startTimeout || 120}초 안에 뜨지 않았습니다. 로그를 확인하세요`);
+    }
+  } catch (e) { delete busy[id]; throw e; }
+
   let fd = null;
   try {
     fd = openEvents(id);
