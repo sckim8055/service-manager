@@ -73,7 +73,8 @@
         "NEXT_TELEMETRY_DISABLED": "1",
         "DATABASE_URL": "postgres://stock_app:{file:{WORKS}\\stockmgmt_data\\secrets\\db-app.txt}@127.0.0.1:{port:stck-db}/stockmgmt",
         "TRUSTED_IP_HEADER": "cf-connecting-ip",
-        "COOKIE_SECURE": "true"
+        "COOKIE_SECURE": "true",
+        "npm_config_cache": "{WORKS}\\_npm-cache"
       },
       "dependsOn": [
         "stck-db"
@@ -81,7 +82,7 @@
       "window": false,
       "enabled": true,
       "startTimeout": 120,
-      "build": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next build",
+      "build": "call \"{NODE}\\npm.cmd\" ci --no-audit --no-fund && \"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next build",
       "buildTimeout": 900
     },
     {
@@ -141,7 +142,7 @@
       "window": false,
       "enabled": true,
       "startTimeout": 120,
-      "build": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next build",
+      "build": "call \"{NODE}\\npm.cmd\" ci --no-audit --no-fund && \"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next build",
       "buildTimeout": 900
     },
     {

@@ -190,7 +190,7 @@ function render() {
   $('#rows').innerHTML = d.services.map((s) => {
     const st = s.state, status = st.status;
     const run = status === 'running' || status === 'starting';
-    const transitional = status === 'starting' && st.busy || status === 'stopping' || status === 'building' || (s.build && s.build.running);
+    const transitional = status === 'starting' && st.busy || status === 'stopping' || status === 'building' || (s.buildState && s.buildState.running);
     const local = s.http && s.port ? `<a href="http://127.0.0.1:${s.port}" target="_blank">127.0.0.1:${s.port}</a>` : '';
     const pub = s.subdomain ? `<div class="sub"><a href="https://${esc(s.subdomain)}.${esc(d.vars.DOMAIN || '')}" target="_blank">${esc(s.subdomain)}.${esc(d.vars.DOMAIN || '')}</a></div>` : '';
     const deps = (s.dependsOn || []).length ? `<div class="sub">먼저 시작: ${esc(s.dependsOn.join(', '))}</div>` : '';
@@ -203,7 +203,7 @@ function render() {
           ${st.pid ? `<div class="sub">PID ${st.pid}</div>` : ''}
           ${st.startedAt && run ? `<div class="sub">${new Date(st.startedAt).toLocaleString()}</div>` : ''}
           ${st.restartNeeded ? `<div class="restart">설정 변경됨 — 재시작 필요</div>` : ''}
-          ${s.build && (s.build.running || s.build.ok === false) ? `<div class="${s.build.ok === false && !s.build.running ? 'restart' : 'sub'}">${esc(s.build.message || '')}</div>` : ''}</td>
+          ${s.buildState && (s.buildState.running || s.buildState.ok === false) ? `<div class="${s.buildState.ok === false && !s.buildState.running ? 'restart' : 'sub'}">${esc(s.buildState.message || '')}</div>` : ''}</td>
       <td>${local}${pub}</td>
       <td><div class="actions">
         <button data-act="start" data-id="${s.id}" ${run || transitional || status === 'disabled' ? 'disabled' : ''}>시작</button>

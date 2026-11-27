@@ -457,7 +457,7 @@ async function buildRestart(id) {
     busy[id] = 'building'; b.message = '빌드 중';
     fd = openEvents(id);
     const cmd = resolve(svc.build, svc, cfg);
-    ev(fd, `\n[manager] ${new Date().toISOString()} 빌드 시작\n[manager] $ ${maskSecrets(cmd)}\n`);
+    ev(fd, `\n[manager] ${new Date().toISOString()} 빌드 시작\n`);
     const r = await runShell(cmd, svc, cfg, fd, (svc.buildTimeout || 900) * 1000);
     ev(fd, `[manager] 빌드 ${r.code === 0 ? '성공' : `실패 (exit ${r.code})`}\n`);
     if (fd != null) { try { fs.closeSync(fd); } catch {} fd = null; }
@@ -611,7 +611,7 @@ async function handle(req, res) {
       let resolvedStart = '';
       try { resolvedStart = maskSecrets(resolve(startCmd(s), s, cfg, { hideFiles: true })); } catch (e) { resolvedStart = '설정 오류: ' + e.message; }
       services.push({ ...publicView(s), resolvedStart, cwdExists: (() => { try { return fs.existsSync(resolve(s.cwd, s, cfg)); } catch { return false; } })(),
-        referencedBy: referencesTo(s.id, cfg), state: states[i], build: builds[s.id] || null });
+        referencedBy: referencesTo(s.id, cfg), state: states[i], buildState: builds[s.id] || null });
     }
     res.setHeader('Server-Timing', `status;dur=${Date.now() - t0}`);
     return send(res, 200, { manager: cfg.manager, vars: cfg.vars, services, now: new Date().toISOString() });
