@@ -209,7 +209,9 @@ function render() {
       <td>${local}${pub}</td>
       <td><div class="actions">
         <button data-act="start" data-id="${s.id}" ${run || transitional || status === 'disabled' ? 'disabled' : ''}>시작</button>
-        <button data-act="stop" data-id="${s.id}" ${!run || transitional ? 'disabled' : ''}>종료</button>
+        ${status === 'conflict' && st.portOwner
+          ? `<button data-kill="${s.port}" data-pid="${st.portOwner.pid}" data-proto="${s.protocol || 'tcp'}" data-pname="${esc(st.portOwner.name)}" title="포트를 잡고 있는 프로세스를 끕니다">종료</button>`
+          : `<button data-act="stop" data-id="${s.id}" ${!run || transitional ? 'disabled' : ''}>종료</button>`}
         <button data-act="restart" data-id="${s.id}" ${!run || transitional ? 'disabled' : ''}>재시작</button>
         ${s.build ? `<button data-buildrestart="${s.id}" ${transitional || status === 'disabled' ? 'disabled' : ''} title="종료 → 빌드 → 시작 (1~2분)">빌드 후 재시작</button>` : ''}
         <button data-log="${s.id}">로그</button>
