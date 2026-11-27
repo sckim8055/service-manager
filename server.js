@@ -62,10 +62,16 @@ function referencesTo(id, cfg) {
   return cfg.services.filter((s) => s.id !== id && JSON.stringify(s).match(re)).map((s) => s.id);
 }
 
+// 디버그 로그: svc.debug 가 켜져 있으면 debugArgs 를 시작 명령에 넣고(명령 안에 {debug} 가 있으면 그 자리, 없으면 끝) debugEnv 를 환경변수에 더한다.
+function startCmd(svc) {
+  const extra = svc.debug && svc.debugArgs ? ' ' + svc.debugArgs.trim() : '';
+  const s = svc.start || '';
+  return s.includes('{debug}') ? s.split('{debug}').join(extra) : s + extra;
+}
 function buildEnv(svc, cfg) {
   const env = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
   const findKey = (k) => Object.keys(env).find((x) => x.toUpperCase() === k.toUpperCase()) || k;
-  for (const [rawKey, rawVal] of Object.entries(svc.env || {})) {
+  for (const [rawKey, rawVal] of Object.entries({ ...(svc.env || {}), ...(svc.debug ? svc.debugEnv || {} : {}) })) {
     const val = resolve(rawVal, svc, cfg);
     if (rawKey.endsWith('+')) {                       // "PATH+": 앞에 덧붙인다
       const k = findKey(rawKey.slice(0, -1));
@@ -192,7 +198,7 @@ function validateService(svc, cfg, originalId) {
   }
   // 템플릿이 풀리는지 미리 확인 (파일 내용은 읽지 않는다)
   const trial = { ...cfg, services: cfg.services.filter((s) => s.id !== originalId).concat([svc]) };
-  for (const field of [svc.cwd, svc.start, svc.stop, svc.status, ...(svc.preStart || []), ...(svc.postStop || []), ...Object.values(svc.env || {})]) {
+  for (const field of [svc.cwd, startCmd(svc), svc.stop, svc.status, ...(svc.preStart || []), ...(svc.postStop || []), ...Object.values(svc.env || {}), ...Object.values(svc.debugEnv || {})]) {
     try { resolve(field, svc, trial, { hideFiles: true }); } catch (e) { errs.push(e.message); }
   }
   return errs;
@@ -219,6 +225,10 @@ function normalize(input) {
       : Object.fromEntries(lines(input.env).map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1)]; }).filter(([k]) => k)),
     dependsOn: lines(Array.isArray(input.dependsOn) ? input.dependsOn : String(input.dependsOn || '').split(',')),
     window: !!input.window,
+    debug: !!input.debug,
+    debugArgs: String(input.debugArgs || '').trim() || undefined,
+    debugEnv: typeof input.debugEnv === 'object' && input.debugEnv && !Array.isArray(input.debugEnv) ? input.debugEnv
+      : Object.fromEntries(lines(input.debugEnv).map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1)]; }).filter(([k]) => k)),
     enabled: input.enabled !== false,
     startTimeout: Number(input.startTimeout) || 120,
     note: String(input.note || '').trim() || undefined,
@@ -257,7 +267,7 @@ async function statusOf(svc, cfg, ports, names) {
 }
 // 시작할 때의 포트·의존 포트를 기억해 두었다가, 바뀌면 "재시작 필요"로 보여준다.
 function signature(svc, cfg) {
-  try { return resolve(JSON.stringify({ s: svc.start, e: svc.env, p: svc.port }), svc, cfg, { hideFiles: true }); } catch { return ''; }
+  try { return resolve(JSON.stringify({ s: startCmd(svc), e: { ...(svc.env || {}), ...(svc.debug ? svc.debugEnv || {} : {}) }, p: svc.port }), svc, cfg, { hideFiles: true }); } catch { return ''; }
 }
 
 // ---------------------------------------------------------------- 시작·종료
@@ -322,11 +332,11 @@ async function startService(id, chain = []) {
       if (r.code !== 0) throw httpError(500, `사전 명령 실패 (exit ${r.code}): ${maskSecrets(pre)} — 로그를 확인하세요`);
     }
     if (svc.type === 'command') {
-      const r = await runShell(resolve(svc.start, svc, cfg), svc, cfg, fd);
+      const r = await runShell(resolve(startCmd(svc), svc, cfg), svc, cfg, fd);
       if (r.code !== 0) throw httpError(500, `시작 명령 실패 (exit ${r.code}) — 로그를 확인하세요`);
       state[id] = { startedAt: new Date().toISOString(), signature: signature(svc, cfg) };
     } else {
-      const cmd = resolve(svc.start, svc, cfg);
+      const cmd = resolve(startCmd(svc), svc, cfg);
       ev(fd, `[manager] $ ${maskSecrets(cmd)}\n`);
       let pid;
       if (IS_WIN && !svc.window) {
@@ -516,7 +526,7 @@ async function handle(req, res) {
     const services = [];
     for (const [i, s] of cfg.services.entries()) {
       let resolvedStart = '';
-      try { resolvedStart = maskSecrets(resolve(s.start, s, cfg, { hideFiles: true })); } catch (e) { resolvedStart = '설정 오류: ' + e.message; }
+      try { resolvedStart = maskSecrets(resolve(startCmd(s), s, cfg, { hideFiles: true })); } catch (e) { resolvedStart = '설정 오류: ' + e.message; }
       services.push({ ...publicView(s), resolvedStart, cwdExists: (() => { try { return fs.existsSync(resolve(s.cwd, s, cfg)); } catch { return false; } })(),
         referencedBy: referencesTo(s.id, cfg), state: states[i] });
     }
@@ -543,9 +553,20 @@ async function handle(req, res) {
     const id = m[1];
     const events = tail(eventsPath(id), 16 * 1024);
     const prev = url.searchParams.get('prev') ? '.prev' : '';
-    const out = tail(logPath(id) + prev), err = tail(errPath(id) + prev, 32 * 1024);
+    const big = url.searchParams.get('big') ? 4 : 1;
+    const out = tail(logPath(id) + prev, 64 * 1024 * big), err = tail(errPath(id) + prev, 64 * 1024 * big);
     const tag = prev ? ' (이전 실행)' : '';
     return send(res, 200, { log: `===== 관리 기록 =====\n${events || '(없음)'}\n\n===== 서비스 출력${tag} =====\n${out || '(없음)'}\n\n===== 오류 출력${tag} =====\n${err || '(없음)'}` });
+  }
+  // 디버그 로그 켜기/끄기 (설정만 바꾼다. 적용하려면 재시작 — 화면에 "재시작 필요" 로 보인다)
+  if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/debug$/)) && req.method === 'POST') {
+    const cfg = loadConfig();
+    const svc = cfg.services.find((x) => x.id === m[1]);
+    if (!svc) return send(res, 404, { error: '없는 서비스' });
+    const body = await readBody(req);
+    svc.debug = !!body.on;
+    saveConfig(cfg);
+    return send(res, 200, { ok: true, debug: svc.debug, hasDebugSetting: !!(svc.debugArgs || Object.keys(svc.debugEnv || {}).length) });
   }
   if (p === '/api/services' && req.method === 'POST') {
     const cfg = loadConfig();

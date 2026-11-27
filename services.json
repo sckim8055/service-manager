@@ -35,7 +35,8 @@
       "cwd": "{WORKS}\\TimeSeriesPredict",
       "start": "\"{PY314}\" -m uvicorn api.main:app --host 127.0.0.1 --port {port}",
       "enabled": true,
-      "startTimeout": 90
+      "startTimeout": 90,
+      "debugArgs": "--log-level debug"
     },
     {
       "id": "stck-db",
@@ -104,7 +105,11 @@
       "window": false,
       "enabled": true,
       "startTimeout": 240,
-      "note": "외부 공개 안 함 — 프론트(sool)가 /api 로 대신 호출"
+      "note": "외부 공개 안 함 — 프론트(sool)가 /api 로 대신 호출",
+      "debugEnv": {
+        "LOGGING_LEVEL_ME_NEXTHUB_SOOL": "DEBUG",
+        "LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_WEB": "DEBUG"
+      }
     },
     {
       "id": "sool",
@@ -163,7 +168,8 @@
       },
       "enabled": true,
       "startTimeout": 120,
-      "note": "로컬 dev 는 recruit-dev.kimbbob.xyz. recruit.kimbbob.xyz 는 wrangler 로 배포한 Worker(recruit-test). wrangler 디버거 포트 9229 도 함께 연다"
+      "note": "로컬 dev 는 recruit-dev.kimbbob.xyz. recruit.kimbbob.xyz 는 wrangler 로 배포한 Worker(recruit-test). wrangler 디버거 포트 9229 도 함께 연다",
+      "debugArgs": "--log-level debug"
     },
     {
       "id": "rcpt",
@@ -172,9 +178,10 @@
       "type": "process",
       "port": null,
       "cwd": "{WORKS}\\receipt-ledger",
-      "start": "\"{PY_RCPT}\" -m receipt_ledger telegram",
+      "start": "\"{PY_RCPT}\" -m receipt_ledger{debug} telegram",
       "enabled": true,
-      "note": "받는 포트 없음(텔레그램 롱 폴링) — 터널 불필요. 같은 봇 토큰으로 두 개 띄우지 말 것(D 원본·rcpts bot 포함)"
+      "note": "받는 포트 없음(텔레그램 롱 폴링) — 터널 불필요. 같은 봇 토큰으로 두 개 띄우지 말 것(D 원본·rcpts bot 포함)",
+      "debugArgs": "--verbose"
     },
     {
       "id": "rcpts",

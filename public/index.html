@@ -59,6 +59,11 @@
   #rows td:nth-child(2), #rows td:nth-child(3), #rows td:nth-child(4), #rows td:nth-child(5) { white-space:nowrap; }
   #rows td:first-child { min-width:380px; }
   #rows td:first-child > .name, #rows td a { white-space:nowrap; }
+  .logbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--line); font-size:13px; }
+  .logbar input[type=search] { flex:1; min-width:220px; padding:4px 8px; border:1px solid var(--line); border-radius:5px; font:13px Consolas, monospace; }
+  .logbar .sep { flex:0 0 1px; height:18px; background:var(--line); }
+  pre.log .e { color:#ff8a80; } pre.log .w { color:#ffd180; } pre.log .d { color:#8fa3b8; } pre.log .h { color:#82b1ff; font-weight:600; }
+  .b-debug { background:#e8eefc; color:#2b5fd9; margin-left:4px; }
 </style>
 </head>
 <body>
@@ -108,11 +113,14 @@
         <div class="hint">KEY=값 (한 줄에 하나). KEY+ 는 기존 값 앞에 덧붙임 (PATH+)</div>
         <label>의존 서비스</label><input type="text" name="dependsOn" placeholder="먼저 띄울 서비스 id, 쉼표로 구분">
         <label>시작 대기(초)</label><input type="number" name="startTimeout" min="5" max="900" value="120">
+        <label>디버그 인자</label><input type="text" name="debugArgs" placeholder="--log-level debug (디버그를 켜면 시작 명령 끝 또는 {debug} 자리에 붙음)">
+        <label>디버그 환경변수</label><textarea name="debugEnv" placeholder="LOGGING_LEVEL_ROOT=DEBUG (디버그를 켤 때만 더함)"></textarea>
         <label>메모</label><input type="text" name="note">
         <label>옵션</label>
         <div>
           <label><input type="checkbox" name="http"> 웹 화면 있음</label> &nbsp;
           <label><input type="checkbox" name="window"> 별도 콘솔 창으로 띄움</label> &nbsp;
+          <label><input type="checkbox" name="debug"> 디버그 로그</label> &nbsp;
           <label><input type="checkbox" name="enabled" checked> 사용</label>
         </div>
       </div>
@@ -126,9 +134,18 @@
   </form>
 </dialog>
 
-<dialog id="dlgLog">
+<dialog id="dlgLog" style="width:min(1200px,96vw)">
   <div class="dlg-head"><span id="logTitle">로그</span>
     <span><button type="button" id="btnLogPrev">이전 실행</button> <button type="button" id="btnLogRefresh">새로고침</button> <button type="button" data-close>닫기</button></span></div>
+  <div class="logbar">
+    <label><input type="checkbox" id="logFollow" checked> 실시간(2초)</label>
+    <input type="search" id="logFilter" placeholder="검색 (예: ERROR, 404, 사용자 id)">
+    <label><input type="checkbox" id="logErrOnly"> 오류·경고만</label>
+    <label><input type="checkbox" id="logBig"> 더 길게</label>
+    <span class="sep"></span>
+    <label title="켜면 다음 재시작부터 자세한 로그가 나옵니다"><input type="checkbox" id="logDebug"> 디버그 로그</label>
+    <span id="logDebugHint" class="sub"></span>
+  </div>
   <pre class="log" id="logBody"></pre>
 </dialog>
 
@@ -180,7 +197,7 @@ function render() {
     return `<tr>
       <td><div class="name">${esc(s.name)} <span class="sub">(${esc(s.id)})</span></div><div class="desc">${esc(s.desc)}</div>${deps}${refs}${folder}${s.note ? `<div class="note">${esc(s.note)}</div>` : ''}</td>
       <td class="port">${s.port ?? '—'}${s.port ? `<span class="sub"> ${s.protocol || 'tcp'}</span>` : ''}</td>
-      <td><span class="badge b-${status}">${LABEL[status] || status}</span>
+      <td><span class="badge b-${status}">${LABEL[status] || status}</span>${s.debug ? '<span class="badge b-debug">DEBUG</span>' : ''}
           ${st.pid ? `<div class="sub">PID ${st.pid}</div>` : ''}
           ${st.startedAt && run ? `<div class="sub">${new Date(st.startedAt).toLocaleString()}</div>` : ''}
           ${st.restartNeeded ? `<div class="restart">설정 변경됨 — 재시작 필요</div>` : ''}</td>
@@ -256,14 +273,48 @@ $('#btnRestartMgr').onclick = async () => {
 };
 
 // ---- 로그
-async function openLog(id, prev) {
-  logId = id; $('#logTitle').textContent = `${id} 로그${prev ? ' (이전 실행)' : ''}`;
-  const r = await api('GET', `/api/services/${id}/log${prev ? '?prev=1' : ''}`);
-  const body = $('#logBody'); body.textContent = r.log || '(로그 없음)';
-  if (!$('#dlgLog').open) $('#dlgLog').showModal();
-  body.scrollTop = body.scrollHeight;
+let logRaw = '', logPrev = false, logTimer = null;
+const ERR_RE = /(error|exception|traceback|fatal|fail|warn|\bE\d{4}\b|오류|실패|경고)/i;
+function escH(t) { return t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+function renderLog() {
+  const body = $('#logBody');
+  const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+  const q = $('#logFilter').value.trim().toLowerCase(), errOnly = $('#logErrOnly').checked;
+  const lines = logRaw.split(/\r?\n/).filter((l) => /^=====/.test(l) || ((!q || l.toLowerCase().includes(q)) && (!errOnly || ERR_RE.test(l))));
+  body.innerHTML = lines.map((l) => {
+    const c = /^=====/.test(l) ? 'h' : /(error|exception|traceback|fatal|오류|실패)/i.test(l) ? 'e' : /(warn|경고)/i.test(l) ? 'w' : /\bdebug\b/i.test(l) ? 'd' : '';
+    return c ? `<span class="${c}">${escH(l)}</span>` : escH(l);
+  }).join('\n') || '(로그 없음)';
+  if (atBottom) body.scrollTop = body.scrollHeight;
 }
-$('#btnLogRefresh').onclick = () => openLog(logId);
+async function loadLog() {
+  const qs = [logPrev ? 'prev=1' : '', $('#logBig').checked ? 'big=1' : ''].filter(Boolean).join('&');
+  try { const r = await api('GET', `/api/services/${logId}/log${qs ? '?' + qs : ''}`); logRaw = r.log || ''; renderLog(); } catch (e) { logRaw = '로그를 읽지 못했습니다: ' + e.message; renderLog(); }
+}
+async function openLog(id, prev) {
+  logId = id; logPrev = !!prev; $('#logTitle').textContent = `${id} 로그${prev ? ' (이전 실행)' : ''}`;
+  const svc = (data.services || []).find((x) => x.id === id) || {};
+  $('#logDebug').checked = !!svc.debug;
+  const has = svc.debugArgs || Object.keys(svc.debugEnv || {}).length;
+  $('#logDebugHint').textContent = has ? `(${[svc.debugArgs, ...Object.entries(svc.debugEnv || {}).map(([k, v]) => k + '=' + v)].filter(Boolean).join(' ')}) 바꾼 뒤 재시작해야 적용` : '이 서비스는 디버그 설정이 없습니다 (설정 화면에서 추가)';
+  $('#logDebug').disabled = !has;
+  if (!$('#dlgLog').open) $('#dlgLog').showModal();
+  $('#logBody').scrollTop = 1e9;
+  await loadLog();
+  $('#logBody').scrollTop = $('#logBody').scrollHeight;
+  clearInterval(logTimer);
+  logTimer = setInterval(() => { if ($('#dlgLog').open && $('#logFollow').checked && !logPrev) loadLog(); }, 2000);
+}
+$('#dlgLog').addEventListener('close', () => clearInterval(logTimer));
+$('#logFilter').oninput = renderLog;
+$('#logErrOnly').onchange = renderLog;
+$('#logBig').onchange = loadLog;
+$('#logDebug').onchange = async () => {
+  const on = $('#logDebug').checked;
+  try { await api('POST', `/api/services/${logId}/debug`, { on }); toast(`${logId}: 디버그 로그 ${on ? '켬' : '끔'} — 재시작하면 적용됩니다`); refresh(); }
+  catch (e) { toast(e.message, true); $('#logDebug').checked = !on; }
+};
+$('#btnLogRefresh').onclick = () => loadLog();
 $('#btnLogPrev').onclick = () => openLog(logId, true);
 
 // ---- 추가·수정
@@ -281,6 +332,8 @@ function openEdit(s) {
   F.env.value = Object.entries(v.env || {}).map(([k, x]) => `${k}=${x}`).join('\n');
   F.dependsOn.value = (v.dependsOn || []).join(', '); F.startTimeout.value = v.startTimeout || 120; F.note.value = v.note || '';
   F.http.checked = !!v.http; F.window.checked = !!v.window; F.enabled.checked = v.enabled !== false;
+  F.debug.checked = !!v.debug; F.debugArgs.value = v.debugArgs || '';
+  F.debugEnv.value = Object.entries(v.debugEnv || {}).map(([k, x]) => `${k}=${x}`).join('\n');
   $('#dlgEdit').showModal();
 }
 $('#btnAdd').onclick = () => openEdit(null);
@@ -293,6 +346,7 @@ F.onsubmit = async (ev) => {
     start: F.start.value, stop: F.stop.value, status: F.status.value, preStart: F.preStart.value, postStop: F.postStop.value,
     env: F.env.value, dependsOn: F.dependsOn.value, startTimeout: Number(F.startTimeout.value), note: F.note.value,
     http: F.http.checked, window: F.window.checked, enabled: F.enabled.checked,
+    debug: F.debug.checked, debugArgs: F.debugArgs.value, debugEnv: F.debugEnv.value,
   };
   try {
     const r = editingId ? await api('PUT', `/api/services/${editingId}`, body) : await api('POST', '/api/services', body);
