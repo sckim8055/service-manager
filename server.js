@@ -62,16 +62,40 @@ function referencesTo(id, cfg) {
   return cfg.services.filter((s) => s.id !== id && JSON.stringify(s).match(re)).map((s) => s.id);
 }
 
-// 디버그 로그: svc.debug 가 켜져 있으면 debugArgs 를 시작 명령에 넣고(명령 안에 {debug} 가 있으면 그 자리, 없으면 끝) debugEnv 를 환경변수에 더한다.
-function startCmd(svc) {
-  const extra = svc.debug && svc.debugArgs ? ' ' + svc.debugArgs.trim() : '';
-  const s = svc.start || '';
-  return s.includes('{debug}') ? s.split('{debug}').join(extra) : s + extra;
+// 로그 수준: svc.logLevel('' = 서비스 기본값, error·warn·info·debug·trace).
+//   levelArgs: 시작 명령에 넣을 글. {level} 은 levelMap 으로 바꾼 단어(없으면 소문자 수준), {LEVEL} 은 대문자.
+//             시작 명령 안에 {loglevel} 이 있으면 그 자리에, 없으면 끝에 붙는다.
+//   levelEnv : 더할 환경변수 (값의 {level}·{LEVEL} 도 같은 방식).
+//   levelMap : 수준 → 서비스가 쓰는 단어 (예: uvicorn 은 warn → warning, 영수증 봇은 debug → --verbose, 나머지 → 빈 값).
+// 예전 설정(debug:true + debugArgs/debugEnv)도 '디버그' 로 읽는다.
+const LEVELS = ['error', 'warn', 'info', 'debug', 'trace'];
+function levelOf(svc) {
+  if (svc.logLevel && LEVELS.includes(svc.logLevel)) return svc.logLevel;
+  return svc.debug ? 'debug' : '';
 }
+function levelWord(svc, lv) { const m = svc.levelMap || {}; return Object.prototype.hasOwnProperty.call(m, lv) ? String(m[lv]) : lv; }
+function fillLevel(text, svc, lv) { const w = levelWord(svc, lv); return String(text).split('{level}').join(w).split('{LEVEL}').join(w.toUpperCase()); }
+function levelExtra(svc) {
+  const lv = levelOf(svc);
+  if (!lv) return { args: '', env: {} };
+  if (svc.levelArgs || svc.levelEnv) {
+    const args = svc.levelArgs ? fillLevel(svc.levelArgs, svc, lv).trim() : '';
+    const env = Object.fromEntries(Object.entries(svc.levelEnv || {}).map(([k, v]) => [k, fillLevel(v, svc, lv)]).filter(([, v]) => v !== ''));
+    return { args, env };
+  }
+  return lv === 'debug' ? { args: (svc.debugArgs || '').trim(), env: svc.debugEnv || {} } : { args: '', env: {} };   // 예전 설정
+}
+function startCmd(svc) {
+  const a = levelExtra(svc).args, extra = a ? ' ' + a : '';
+  let s = svc.start || '';
+  for (const slot of ['{loglevel}', '{debug}']) if (s.includes(slot)) return s.split(slot).join(extra);
+  return s + extra;
+}
+function envWithLevel(svc) { return { ...(svc.env || {}), ...levelExtra(svc).env }; }
 function buildEnv(svc, cfg) {
-  const env = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
+  const env = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' };   // 파이프로 넘길 때 파이썬이 출력을 모아 두지 않게
   const findKey = (k) => Object.keys(env).find((x) => x.toUpperCase() === k.toUpperCase()) || k;
-  for (const [rawKey, rawVal] of Object.entries({ ...(svc.env || {}), ...(svc.debug ? svc.debugEnv || {} : {}) })) {
+  for (const [rawKey, rawVal] of Object.entries(envWithLevel(svc))) {
     const val = resolve(rawVal, svc, cfg);
     if (rawKey.endsWith('+')) {                       // "PATH+": 앞에 덧붙인다
       const k = findKey(rawKey.slice(0, -1));
@@ -198,7 +222,7 @@ function validateService(svc, cfg, originalId) {
   }
   // 템플릿이 풀리는지 미리 확인 (파일 내용은 읽지 않는다)
   const trial = { ...cfg, services: cfg.services.filter((s) => s.id !== originalId).concat([svc]) };
-  for (const field of [svc.cwd, startCmd(svc), svc.stop, svc.status, ...(svc.preStart || []), ...(svc.postStop || []), ...Object.values(svc.env || {}), ...Object.values(svc.debugEnv || {})]) {
+  for (const field of [svc.cwd, startCmd(svc), svc.stop, svc.status, ...(svc.preStart || []), ...(svc.postStop || []), ...Object.values(envWithLevel(svc))]) {
     try { resolve(field, svc, trial, { hideFiles: true }); } catch (e) { errs.push(e.message); }
   }
   return errs;
@@ -226,6 +250,12 @@ function normalize(input) {
     dependsOn: lines(Array.isArray(input.dependsOn) ? input.dependsOn : String(input.dependsOn || '').split(',')),
     window: !!input.window,
     debug: !!input.debug,
+    logLevel: LEVELS.includes(input.logLevel) ? input.logLevel : undefined,
+    levelArgs: String(input.levelArgs || '').trim() || undefined,
+    levelEnv: typeof input.levelEnv === 'object' && input.levelEnv && !Array.isArray(input.levelEnv) ? input.levelEnv
+      : Object.fromEntries(lines(input.levelEnv).map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1)]; }).filter(([k]) => k)),
+    levelMap: typeof input.levelMap === 'object' && input.levelMap && !Array.isArray(input.levelMap) ? input.levelMap
+      : Object.fromEntries(lines(input.levelMap).map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1)]; }).filter(([k]) => k)),
     debugArgs: String(input.debugArgs || '').trim() || undefined,
     debugEnv: typeof input.debugEnv === 'object' && input.debugEnv && !Array.isArray(input.debugEnv) ? input.debugEnv
       : Object.fromEntries(lines(input.debugEnv).map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1)]; }).filter(([k]) => k)),
@@ -267,7 +297,7 @@ async function statusOf(svc, cfg, ports, names) {
 }
 // 시작할 때의 포트·의존 포트를 기억해 두었다가, 바뀌면 "재시작 필요"로 보여준다.
 function signature(svc, cfg) {
-  try { return resolve(JSON.stringify({ s: startCmd(svc), e: { ...(svc.env || {}), ...(svc.debug ? svc.debugEnv || {} : {}) }, p: svc.port }), svc, cfg, { hideFiles: true }); } catch { return ''; }
+  try { return resolve(JSON.stringify({ s: startCmd(svc), e: envWithLevel(svc), p: svc.port }), svc, cfg, { hideFiles: true }); } catch { return ''; }
 }
 
 // ---------------------------------------------------------------- 시작·종료
@@ -276,13 +306,29 @@ const stopAll = { running: false, result: {}, finishedAt: null };
 // 로그는 두 파일로 나눈다.
 //  <id>.log        서비스 자체 출력. Windows 에서는 실행 중인 cmd 가 이 파일을 붙잡고 있어 관리 서버가 열 수 없다.
 //  <id>.events.log 관리 서버 기록(시작·종료 요청, 사전·종료 명령의 출력). 서비스가 잡지 않으므로 언제든 쓸 수 있다.
+// 로그는 서비스마다 날짜별 파일 하나: logs/<id>/<id>.YYYY-MM-DD.log (톰캣처럼 자정마다 새 파일, logpipe.js 가 씀).
+// 서비스 출력(표준·오류 출력 합쳐서)과 관리 기록([manager] …)이 같은 파일에 시간 순서대로 들어간다.
+// 보관 일수: services.json 의 manager.logKeepDays (기본 30). 예전 형식(<id>.log·.err.log·.events.log)은 읽기만 한다.
+const pad2 = (n) => String(n).padStart(2, '0');
+function today() { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+function dailyDir(id) { return path.join(LOG_DIR, id); }
+function dailyPath(id, day = today()) { return path.join(dailyDir(id), `${id}.${day}.log`); }
+function logDates(id) {
+  try { return fs.readdirSync(dailyDir(id)).map((f) => (f.match(/\.(\d{4}-\d{2}-\d{2})\.log$/) || [])[1]).filter(Boolean).sort().reverse(); } catch { return []; }
+}
+function keepDays() { try { return Math.max(1, Number(loadConfig().manager.logKeepDays) || 30); } catch { return 30; } }
 function logPath(id) { return path.join(LOG_DIR, `${id}.log`); }
 function eventsPath(id) { return path.join(LOG_DIR, `${id}.events.log`); }
 function errPath(id) { return path.join(LOG_DIR, `${id}.err.log`); }
 function openEvents(id) {
-  try { return fs.openSync(eventsPath(id), 'a'); } catch { return null; }
+  try { fs.mkdirSync(dailyDir(id), { recursive: true }); return fs.openSync(dailyPath(id), 'a'); } catch { return null; }
 }
 function ev(fd, text) { if (fd != null) { try { fs.writeSync(fd, text); } catch {} } }
+// 서비스 출력을 logpipe.js 로 넘기는 명령: (명령) 2>&1 | node logpipe.js <id> <logs> <보관일수>
+function piped(cmd, id) {
+  const q = (x) => `"${x}"`;
+  return `(${cmd}) 2>&1 | ${q(process.execPath)} ${q(path.join(ROOT, 'logpipe.js'))} ${id} ${q(LOG_DIR)} ${keepDays()}`;
+}
 function rotateOutput(id) {   // 새로 시작할 때만. 다른 프로세스가 잡고 있으면 그대로 이어 쓴다
   for (const p of [logPath(id), errPath(id)]) {
     try { if (fs.statSync(p).size > 0) fs.renameSync(p, p + '.prev'); } catch {}
@@ -325,7 +371,6 @@ async function startService(id, chain = []) {
   let fd = null;
   try {
     fd = openEvents(id);
-    rotateOutput(id);
     ev(fd, `\n[manager] ${new Date().toISOString()} 시작: ${svc.name} (port ${svc.port ?? '-'})\n`);
     for (const pre of svc.preStart || []) {
       const r = await runShell(resolve(pre, svc, cfg), svc, cfg, fd);
@@ -350,11 +395,11 @@ async function startService(id, chain = []) {
         const ps = [
           "try {",
           "$p = Start-Process -FilePath $env:ComSpec -ArgumentList '/d /s /c \"chcp 65001>nul & %SM_CMD%\"' " +
-            "-WorkingDirectory $env:SM_CWD -RedirectStandardOutput $env:SM_OUT -RedirectStandardError $env:SM_ERR -WindowStyle Hidden -PassThru -ErrorAction Stop;",
+            "-WorkingDirectory $env:SM_CWD -WindowStyle Hidden -PassThru -ErrorAction Stop;",
           "Set-Content -LiteralPath $env:SM_PIDFILE -Value $p.Id -Encoding ascii",
           "} catch { Set-Content -LiteralPath $env:SM_PIDFILE -Value ('ERR ' + $_.Exception.Message) -Encoding utf8 }",
         ].join(' ');
-        const env = { ...buildEnv(svc, cfg), SM_CMD: cmd, SM_CWD: cwd, SM_OUT: logPath(id), SM_ERR: errPath(id), SM_PIDFILE: pidFile };
+        const env = { ...buildEnv(svc, cfg), SM_CMD: piped(cmd, id), SM_CWD: cwd, SM_PIDFILE: pidFile };
         await new Promise((ok) => {
           const c = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')],
             { env, cwd, stdio: 'ignore', windowsHide: true });
@@ -367,8 +412,9 @@ async function startService(id, chain = []) {
         pid = /^\d+$/.test(got) ? Number(got) : 0;
         if (!pid) throw httpError(500, `실행 실패: ${got || 'PowerShell 이 PID 를 돌려주지 않았습니다'}`);
       } else {
-        let line = IS_WIN ? `chcp 65001>nul & ${cmd}` : cmd, outFd = null;
-        if (!IS_WIN && !svc.window) outFd = fs.openSync(logPath(id), 'a');
+        // window:true(별도 콘솔 창, 강의 시연용)는 출력이 창에만 보인다. 그 밖(리눅스 시험)은 logpipe 로 날짜별 파일에.
+        const body = svc.window ? cmd : piped(cmd, id);
+        let line = IS_WIN ? `chcp 65001>nul & ${body}` : body, outFd = null;
         const child = spawn(line, {
           cwd, env: buildEnv(svc, cfg), shell: true, detached: true,
           windowsHide: !svc.window,                       // window:true 면 별도 콘솔 창에 보인다(강의 시연용)
@@ -551,22 +597,26 @@ async function handle(req, res) {
   }
   if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/log$/)) && req.method === 'GET') {
     const id = m[1];
-    const events = tail(eventsPath(id), 16 * 1024);
-    const prev = url.searchParams.get('prev') ? '.prev' : '';
+    const dates = logDates(id);
     const big = url.searchParams.get('big') ? 4 : 1;
-    const out = tail(logPath(id) + prev, 64 * 1024 * big), err = tail(errPath(id) + prev, 64 * 1024 * big);
-    const tag = prev ? ' (이전 실행)' : '';
-    return send(res, 200, { log: `===== 관리 기록 =====\n${events || '(없음)'}\n\n===== 서비스 출력${tag} =====\n${out || '(없음)'}\n\n===== 오류 출력${tag} =====\n${err || '(없음)'}` });
+    const want = url.searchParams.get('date');
+    const date = want && dates.includes(want) ? want : dates[0];
+    if (date) return send(res, 200, { date, dates, log: tail(dailyPath(id, date), 128 * 1024 * big) || '(빈 파일)' });
+    // 날짜별 로그가 아직 없으면 예전 형식 파일을 보여 준다
+    const events = tail(eventsPath(id), 16 * 1024), out = tail(logPath(id), 64 * 1024 * big), err = tail(errPath(id), 64 * 1024 * big);
+    return send(res, 200, { date: null, dates, log: `===== 관리 기록 (예전 형식) =====\n${events || '(없음)'}\n\n===== 서비스 출력 =====\n${out || '(없음)'}\n\n===== 오류 출력 =====\n${err || '(없음)'}` });
   }
-  // 디버그 로그 켜기/끄기 (설정만 바꾼다. 적용하려면 재시작 — 화면에 "재시작 필요" 로 보인다)
-  if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/debug$/)) && req.method === 'POST') {
+  // 로그 수준 바꾸기 (설정만 바꾼다. 적용하려면 재시작 — 화면에 "재시작 필요" 로 보인다)
+  if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/loglevel$/)) && req.method === 'POST') {
     const cfg = loadConfig();
     const svc = cfg.services.find((x) => x.id === m[1]);
     if (!svc) return send(res, 404, { error: '없는 서비스' });
     const body = await readBody(req);
-    svc.debug = !!body.on;
+    const lv = String(body.level || '');
+    if (lv && !LEVELS.includes(lv)) return send(res, 400, { error: '수준은 error·warn·info·debug·trace 중 하나' });
+    svc.logLevel = lv || undefined; delete svc.debug;
     saveConfig(cfg);
-    return send(res, 200, { ok: true, debug: svc.debug, hasDebugSetting: !!(svc.debugArgs || Object.keys(svc.debugEnv || {}).length) });
+    return send(res, 200, { ok: true, level: lv });
   }
   if (p === '/api/services' && req.method === 'POST') {
     const cfg = loadConfig();

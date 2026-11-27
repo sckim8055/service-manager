@@ -10,7 +10,8 @@
         "sckim805@gmail.com"
       ],
       "note": "Cloudflare Access 앱 service-manager. 외부 요청은 이 AUD 로 서명 검증된 토큰만 통과"
-    }
+    },
+    "logKeepDays": 30
   },
   "vars": {
     "DOMAIN": "kimbbob.xyz",
@@ -36,7 +37,10 @@
       "start": "\"{PY314}\" -m uvicorn api.main:app --host 127.0.0.1 --port {port}",
       "enabled": true,
       "startTimeout": 90,
-      "debugArgs": "--log-level debug"
+      "levelArgs": "--log-level {level}",
+      "levelMap": {
+        "warn": "warning"
+      }
     },
     {
       "id": "stck-db",
@@ -106,9 +110,9 @@
       "enabled": true,
       "startTimeout": 240,
       "note": "외부 공개 안 함 — 프론트(sool)가 /api 로 대신 호출",
-      "debugEnv": {
-        "LOGGING_LEVEL_ME_NEXTHUB_SOOL": "DEBUG",
-        "LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_WEB": "DEBUG"
+      "levelEnv": {
+        "LOGGING_LEVEL_ME_NEXTHUB_SOOL": "{LEVEL}",
+        "LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_WEB": "{LEVEL}"
       }
     },
     {
@@ -169,7 +173,10 @@
       "enabled": true,
       "startTimeout": 120,
       "note": "로컬 dev 는 recruit-dev.kimbbob.xyz. recruit.kimbbob.xyz 는 wrangler 로 배포한 Worker(recruit-test). wrangler 디버거 포트 9229 도 함께 연다",
-      "debugArgs": "--log-level debug"
+      "levelArgs": "--log-level {level}",
+      "levelMap": {
+        "trace": "debug"
+      }
     },
     {
       "id": "rcpt",
@@ -178,10 +185,17 @@
       "type": "process",
       "port": null,
       "cwd": "{WORKS}\\receipt-ledger",
-      "start": "\"{PY_RCPT}\" -m receipt_ledger{debug} telegram",
+      "start": "\"{PY_RCPT}\" -m receipt_ledger{loglevel} telegram",
       "enabled": true,
       "note": "받는 포트 없음(텔레그램 롱 폴링) — 터널 불필요. 같은 봇 토큰으로 두 개 띄우지 말 것(D 원본·rcpts bot 포함)",
-      "debugArgs": "--verbose"
+      "levelArgs": "{level}",
+      "levelMap": {
+        "error": "",
+        "warn": "",
+        "info": "",
+        "debug": "--verbose",
+        "trace": "--verbose"
+      }
     },
     {
       "id": "rcpts",
