@@ -45,3 +45,9 @@ F:\works 의 개발 서비스를 한 화면에서 시작·종료·포트 관리�
 - services.json — 서비스 목록 (저장할 때마다 services.json.bak 남김)
 - logs\<id>.log — 서비스 출력 (직전 실행은 .log.prev)
 - run\state.json — 띄운 프로세스 PID
+
+## 로그인할 때 자동 시작
+
+- `autostart-on.bat` 을 한 번 더블클릭하면 Windows 에 로그인할 때마다 관리 서버(9000)가 창 없이 뜬다 (시작프로그램 폴더에 `ServiceManager.vbs` 를 넣는다, 관리자 권한 불필요).
+- 끄기: `autostart-off.bat`. 출력은 `logs\_autostart.log`.
+- 관리 서버만 뜬다. 각 서비스는 화면에서 켠다. F: 드라이브가 늦게 붙으면 최대 2분 기다린다.
