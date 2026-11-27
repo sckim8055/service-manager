@@ -27,7 +27,7 @@
   .note { color:var(--warn); font-size:12px; margin-top:3px; }
   .badge { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; white-space:nowrap; }
   .b-running { background:#e6f4ec; color:var(--ok); }
-  .b-starting, .b-stopping { background:#fdf3e1; color:var(--warn); }
+  .b-starting, .b-stopping, .b-building { background:#fdf3e1; color:var(--warn); }
   .b-stopped { background:#eef0f2; color:var(--off); }
   .b-disabled { background:#eef0f2; color:#b0b6bd; }
   .b-conflict { background:#fde8e8; color:var(--bad); }
@@ -106,6 +106,7 @@
         <label>시작 명령</label><textarea name="start" placeholder='"{NODE}\node.exe" server.js --port {port}'></textarea>
         <div class="hint">{port} 이 서비스 포트 · {port:id} 다른 서비스 포트 · {WORKS} {NODE} {PY314} 등 변수 · {file:경로} 파일 내용(비밀번호)</div>
         <label>종료 명령</label><textarea name="stop" placeholder="command 형만 (예: docker compose down)"></textarea>
+        <label>빌드 명령</label><input type="text" name="build" placeholder="있으면 [빌드 후 재시작] 버튼이 생김. 예: &quot;{NODE}\node.exe&quot; node_modules\next\dist\bin\next build">
         <label>상태 확인 명령</label><input type="text" name="status" placeholder="포트 없는 command 형만. exit 0 이면 실행 중">
         <label>사전 명령</label><textarea name="preStart" placeholder="시작 전에 차례로 실행 (한 줄에 하나)"></textarea>
         <label>종료 후 명령</label><textarea name="postStop" placeholder="종료 뒤 실행 (한 줄에 하나)"></textarea>
@@ -157,7 +158,7 @@ const H = { 'content-type': 'application/json', 'x-service-manager': '1' };
 let data = null, editingId = null, logId = null;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-const LABEL = { running:'실행 중', starting:'시작 중', stopping:'종료 중', stopped:'중지', disabled:'사용 안 함', conflict:'포트 충돌' };
+const LABEL = { running:'실행 중', starting:'시작 중', stopping:'종료 중', building:'빌드 중', stopped:'중지', disabled:'사용 안 함', conflict:'포트 충돌' };
 
 function toast(msg, bad) {
   const t = $('#toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.style.display = 'block';
@@ -189,7 +190,7 @@ function render() {
   $('#rows').innerHTML = d.services.map((s) => {
     const st = s.state, status = st.status;
     const run = status === 'running' || status === 'starting';
-    const transitional = status === 'starting' && st.busy || status === 'stopping';
+    const transitional = status === 'starting' && st.busy || status === 'stopping' || status === 'building' || (s.build && s.build.running);
     const local = s.http && s.port ? `<a href="http://127.0.0.1:${s.port}" target="_blank">127.0.0.1:${s.port}</a>` : '';
     const pub = s.subdomain ? `<div class="sub"><a href="https://${esc(s.subdomain)}.${esc(d.vars.DOMAIN || '')}" target="_blank">${esc(s.subdomain)}.${esc(d.vars.DOMAIN || '')}</a></div>` : '';
     const deps = (s.dependsOn || []).length ? `<div class="sub">먼저 시작: ${esc(s.dependsOn.join(', '))}</div>` : '';
@@ -201,12 +202,14 @@ function render() {
       <td><span class="badge b-${status}">${LABEL[status] || status}</span>${(s.logLevel || (s.debug ? 'debug' : '')) ? `<span class="badge b-debug">${(s.logLevel || 'debug').toUpperCase()}</span>` : ''}
           ${st.pid ? `<div class="sub">PID ${st.pid}</div>` : ''}
           ${st.startedAt && run ? `<div class="sub">${new Date(st.startedAt).toLocaleString()}</div>` : ''}
-          ${st.restartNeeded ? `<div class="restart">설정 변경됨 — 재시작 필요</div>` : ''}</td>
+          ${st.restartNeeded ? `<div class="restart">설정 변경됨 — 재시작 필요</div>` : ''}
+          ${s.build && (s.build.running || s.build.ok === false) ? `<div class="${s.build.ok === false && !s.build.running ? 'restart' : 'sub'}">${esc(s.build.message || '')}</div>` : ''}</td>
       <td>${local}${pub}</td>
       <td><div class="actions">
         <button data-act="start" data-id="${s.id}" ${run || transitional || status === 'disabled' ? 'disabled' : ''}>시작</button>
         <button data-act="stop" data-id="${s.id}" ${!run || transitional ? 'disabled' : ''}>종료</button>
         <button data-act="restart" data-id="${s.id}" ${!run || transitional ? 'disabled' : ''}>재시작</button>
+        ${s.build ? `<button data-buildrestart="${s.id}" ${transitional || status === 'disabled' ? 'disabled' : ''} title="종료 → 빌드 → 시작 (1~2분)">빌드 후 재시작</button>` : ''}
         <button data-log="${s.id}">로그</button>
         <button data-edit="${s.id}">설정</button>
       </div></td></tr>`;
@@ -237,6 +240,20 @@ document.addEventListener('click', async (ev) => {
     try { await api('POST', `/api/ports/${b.dataset.kill}/kill`, { pid: Number(b.dataset.pid), protocol: b.dataset.proto }); toast('종료했습니다'); }
     catch (e) { toast(e.message, true); }
     refresh(); return;
+  }
+  if (b.dataset.buildrestart) {
+    const id = b.dataset.buildrestart;
+    if (!confirm(`${id}: 종료 → 빌드 → 시작 합니다. 1~2분 동안 서비스가 멈춥니다. 계속할까요?`)) return;
+    b.disabled = true;
+    try { await api('POST', `/api/services/${id}/build`); toast(`${id}: 빌드 후 재시작을 시작했습니다 (진행 상황은 목록과 로그에서)`); }
+    catch (e) { toast(e.message, true); }
+    setTimeout(refresh, 300);
+    for (let i = 0; i < 400; i++) {
+      await new Promise((ok) => setTimeout(ok, 3000));
+      let r; try { r = await api('GET', `/api/services/${id}/build`); } catch { continue; }
+      if (!r.running) { toast(`${id}: ${r.message}`, r.ok === false); refresh(); return; }
+    }
+    return;
   }
   if (b.dataset.log) { openLog(b.dataset.log); return; }
   if (b.dataset.edit) { openEdit(data.services.find((s) => s.id === b.dataset.edit)); return; }
@@ -340,7 +357,7 @@ function openEdit(s) {
   const v = s || { type: 'process', protocol: 'tcp', enabled: true, http: true, startTimeout: 120, cwd: '{WORKS}\\' };
   F.id.value = v.id || ''; F.name.value = v.name || ''; F.desc.value = v.desc || ''; F.subdomain.value = v.subdomain || '';
   F.type.value = v.type || 'process'; F.port.value = v.port ?? ''; F.protocol.value = v.protocol || 'tcp';
-  F.cwd.value = v.cwd || ''; F.start.value = v.start || ''; F.stop.value = v.stop || ''; F.status.value = v.status || '';
+  F.cwd.value = v.cwd || ''; F.start.value = v.start || ''; F.stop.value = v.stop || ''; F.status.value = v.status || ''; F.build.value = v.build || '';
   F.preStart.value = (v.preStart || []).join('\n'); F.postStop.value = (v.postStop || []).join('\n');
   F.env.value = Object.entries(v.env || {}).map(([k, x]) => `${k}=${x}`).join('\n');
   F.dependsOn.value = (v.dependsOn || []).join(', '); F.startTimeout.value = v.startTimeout || 120; F.note.value = v.note || '';
@@ -358,7 +375,7 @@ F.onsubmit = async (ev) => {
   const body = {
     id: F.id.value, name: F.name.value, desc: F.desc.value, subdomain: F.subdomain.value, type: F.type.value,
     port: F.port.value === '' ? null : Number(F.port.value), protocol: F.protocol.value, cwd: F.cwd.value,
-    start: F.start.value, stop: F.stop.value, status: F.status.value, preStart: F.preStart.value, postStop: F.postStop.value,
+    start: F.start.value, stop: F.stop.value, status: F.status.value, build: F.build.value, buildTimeout: editingSvc.buildTimeout, preStart: F.preStart.value, postStop: F.postStop.value,
     env: F.env.value, dependsOn: F.dependsOn.value, startTimeout: Number(F.startTimeout.value), note: F.note.value,
     http: F.http.checked, window: F.window.checked, enabled: F.enabled.checked,
     logLevel: F.logLevel.value, levelArgs: F.levelArgs.value, levelEnv: F.levelEnv.value, levelMap: F.levelMap.value,

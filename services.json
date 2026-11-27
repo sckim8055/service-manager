@@ -40,7 +40,8 @@
       "levelArgs": "--log-level {level}",
       "levelMap": {
         "warn": "warning"
-      }
+      },
+      "logLevel": "trace"
     },
     {
       "id": "stck-db",
@@ -79,7 +80,9 @@
       ],
       "window": false,
       "enabled": true,
-      "startTimeout": 120
+      "startTimeout": 120,
+      "build": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next build",
+      "buildTimeout": 900
     },
     {
       "id": "soolb",
@@ -118,14 +121,14 @@
     {
       "id": "sool",
       "name": "AlcohalFront",
-      "desc": "술쇼핑몰 프론트 (Next.js). /api 와 서버 렌더링 호출을 API_BASE(=soolb 포트)로 보낸다",
+      "desc": "술쇼핑몰 프론트 (Next.js). /api 와 서버 렌더링 호출을 API_BASE(=soolb 포트)로 보낸다. 빌드가 있으면 next start, 없으면 next dev",
       "subdomain": "sool",
       "type": "process",
       "port": 3105,
       "protocol": "tcp",
       "http": true,
       "cwd": "{WORKS}\\alcohal-shop-01\\web",
-      "start": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next dev -H 127.0.0.1 -p {port}",
+      "start": "if exist .next\\BUILD_ID (\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next start -H 127.0.0.1 -p {port}) else (\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next dev -H 127.0.0.1 -p {port})",
       "env": {
         "PATH+": "{NODE}",
         "API_BASE": "http://127.0.0.1:{port:soolb}",
@@ -137,7 +140,9 @@
       ],
       "window": false,
       "enabled": true,
-      "startTimeout": 120
+      "startTimeout": 120,
+      "build": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next build",
+      "buildTimeout": 900
     },
     {
       "id": "pg",

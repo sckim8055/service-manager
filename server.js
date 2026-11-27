@@ -222,7 +222,7 @@ function validateService(svc, cfg, originalId) {
   }
   // 템플릿이 풀리는지 미리 확인 (파일 내용은 읽지 않는다)
   const trial = { ...cfg, services: cfg.services.filter((s) => s.id !== originalId).concat([svc]) };
-  for (const field of [svc.cwd, startCmd(svc), svc.stop, svc.status, ...(svc.preStart || []), ...(svc.postStop || []), ...Object.values(envWithLevel(svc))]) {
+  for (const field of [svc.cwd, startCmd(svc), svc.stop, svc.status, svc.build, ...(svc.preStart || []), ...(svc.postStop || []), ...Object.values(envWithLevel(svc))]) {
     try { resolve(field, svc, trial, { hideFiles: true }); } catch (e) { errs.push(e.message); }
   }
   return errs;
@@ -243,6 +243,8 @@ function normalize(input) {
     start: String(input.start || '').trim(),
     stop: String(input.stop || '').trim() || undefined,
     status: String(input.status || '').trim() || undefined,
+    build: String(input.build || '').trim() || undefined,
+    buildTimeout: Number(input.buildTimeout) || undefined,
     preStart: lines(input.preStart),
     postStop: lines(input.postStop),
     env: typeof input.env === 'object' && !Array.isArray(input.env) ? input.env
@@ -439,6 +441,41 @@ async function startService(id, chain = []) {
   }
 }
 
+// ---------------------------------------------------------------- 빌드 후 재시작
+// 종료 → 빌드 명령(svc.build) → 시작. 빌드는 1~2분 걸리므로 요청은 바로 돌려주고(202) 뒤에서 진행한다 (Cloudflare 100초 제한).
+// 실행 중인 개발 서버가 빌드 폴더(.next)를 같이 쓰면 결과가 깨지므로 반드시 먼저 끈다.
+// 빌드가 실패해도 서비스는 다시 띄운다 (빌드 결과가 없으면 시작 명령이 개발 모드로 뜬다 — stck·sool 의 시작 명령 참고).
+const builds = {};   // id -> { running, startedAt, finishedAt, ok, message }
+async function buildRestart(id) {
+  const cfg = loadConfig();
+  const svc = cfg.services.find((s) => s.id === id);
+  const b = builds[id] = { running: true, startedAt: new Date().toISOString(), finishedAt: null, ok: null, message: '종료 중' };
+  let fd = null;
+  try {
+    const cur = await statusOf(svc, cfg, await portTable(true), {});
+    if (cur.status === 'running' || cur.status === 'starting') await stopService(id);
+    busy[id] = 'building'; b.message = '빌드 중';
+    fd = openEvents(id);
+    const cmd = resolve(svc.build, svc, cfg);
+    ev(fd, `\n[manager] ${new Date().toISOString()} 빌드 시작\n[manager] $ ${maskSecrets(cmd)}\n`);
+    const r = await runShell(cmd, svc, cfg, fd, (svc.buildTimeout || 900) * 1000);
+    ev(fd, `[manager] 빌드 ${r.code === 0 ? '성공' : `실패 (exit ${r.code})`}\n`);
+    if (fd != null) { try { fs.closeSync(fd); } catch {} fd = null; }
+    delete busy[id];
+    b.ok = r.code === 0;
+    b.message = b.ok ? '시작 중' : `빌드 실패 (exit ${r.code}) — 이전 방식으로 다시 시작 중`;
+    await startService(id);
+    b.message = b.ok ? '빌드 후 재시작 완료' : `빌드 실패 (exit ${r.code}) — 로그를 확인하세요. 서비스는 다시 띄웠습니다`;
+  } catch (e) {
+    b.ok = false; b.message = `실패: ${e.message}`;
+  } finally {
+    delete busy[id];
+    if (fd != null) { try { fs.closeSync(fd); } catch {} }
+    b.running = false; b.finishedAt = new Date().toISOString();
+    portTable.reset();
+  }
+}
+
 async function stopService(id) {
   const cfg = loadConfig();
   const svc = cfg.services.find((s) => s.id === id);
@@ -574,7 +611,7 @@ async function handle(req, res) {
       let resolvedStart = '';
       try { resolvedStart = maskSecrets(resolve(startCmd(s), s, cfg, { hideFiles: true })); } catch (e) { resolvedStart = '설정 오류: ' + e.message; }
       services.push({ ...publicView(s), resolvedStart, cwdExists: (() => { try { return fs.existsSync(resolve(s.cwd, s, cfg)); } catch { return false; } })(),
-        referencedBy: referencesTo(s.id, cfg), state: states[i] });
+        referencedBy: referencesTo(s.id, cfg), state: states[i], build: builds[s.id] || null });
     }
     res.setHeader('Server-Timing', `status;dur=${Date.now() - t0}`);
     return send(res, 200, { manager: cfg.manager, vars: cfg.vars, services, now: new Date().toISOString() });
@@ -687,6 +724,18 @@ async function handle(req, res) {
       process.exit(0);
     }, 300);
     return;
+  }
+  if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/build$/))) {
+    const id = m[1];
+    if (req.method === 'GET') return send(res, 200, builds[id] || { running: false });
+    if (req.method !== 'POST') return send(res, 405, { error: 'POST' });
+    const svc = loadConfig().services.find((s) => s.id === id);
+    if (!svc) return send(res, 404, { error: '없는 서비스' });
+    if (!svc.build) return send(res, 400, { error: `'${svc.name}' 에는 빌드 명령이 없습니다 (설정에서 추가)` });
+    if (builds[id] && builds[id].running) return send(res, 409, { error: '이미 빌드 중입니다' });
+    if (busy[id]) return send(res, 409, { error: `지금 ${busy[id]} 중입니다` });
+    buildRestart(id);
+    return send(res, 202, { started: true });
   }
   if (p === '/api/stop-all' && req.method === 'POST') {
     // 바로 응답하고 뒤에서 차례로 끈다. (기다리면 1분이 넘을 수 있고, Cloudflare 터널은 100초가 지나면 응답을 끊는다)
