@@ -114,7 +114,22 @@ function alive(pid) {
 
 // 포트 사용 현황: { 'tcp:8000': pid, 'udp:5005': pid }
 // 상태 문자열(LISTENING)은 Windows 언어에 따라 달라서, 상대 주소가 0.0.0.0:0 / [::]:0 / *:* 인지로 판단한다.
-async function portTable() {
+// 화면이 3초마다 상태를 묻고 버튼을 누를 때도 묻는다. netstat·tasklist 는 Windows 에서 한 번에 0.3~1초 걸리므로
+// 짧은 시간 안의 요청은 결과를 함께 쓴다 (실행 중인 조회가 있으면 그 결과를 기다린다).
+function memo(fn, ttlMs) {
+  let at = 0, val = null, inflight = null;
+  const get = async (force) => {
+    if (!force && val && Date.now() - at < ttlMs) return val;
+    if (inflight) return inflight;
+    inflight = fn().then((v) => { val = v; at = Date.now(); return v; }).finally(() => { inflight = null; });
+    return inflight;
+  };
+  get.reset = () => { at = 0; };
+  return get;
+}
+const portTable = memo(portTableNow, 1000);
+const processNames = memo(processNamesNow, 10000);
+async function portTableNow() {
   const map = {};
   if (!IS_WIN) {   // 리눅스(시험용)
     const { stdout } = await run('ss', ['-Hlntup']);
@@ -141,7 +156,7 @@ async function portTable() {
   }
   return map;
 }
-async function processNames() {
+async function processNamesNow() {
   const names = {};
   if (!IS_WIN) return names;
   const { stdout } = await run('tasklist', ['/FO', 'CSV', '/NH']);
@@ -214,6 +229,7 @@ function normalize(input) {
 }
 
 // ---------------------------------------------------------------- 상태
+const statusCmdCache = {};   // 작업형 항목의 상태 명령 결과 (10초)
 async function statusOf(svc, cfg, ports, names) {
   const st = state[svc.id] || {};
   const owner = svc.port != null ? ports[`${proto(svc)}:${svc.port}`] : undefined;
@@ -227,7 +243,13 @@ async function statusOf(svc, cfg, ports, names) {
     else if (owner) r.status = 'conflict';          // 관리 화면 밖에서 뜬 프로세스가 포트를 잡고 있다
   } else {
     if (svc.port != null) r.status = owner ? 'running' : r.status;
-    else if (svc.status) r.status = (await runShell(svc.status, svc, cfg, null, 20000)).code === 0 ? 'running' : r.status;
+    else if (svc.status) {
+      const c = statusCmdCache[svc.id];
+      let ok;
+      if (c && Date.now() - c.at < 10000 && !busy[svc.id]) ok = c.ok;
+      else { ok = (await runShell(svc.status, svc, cfg, null, 20000)).code === 0; statusCmdCache[svc.id] = { ok, at: Date.now() }; }
+      r.status = ok ? 'running' : r.status;
+    }
   }
   if (st.signature && st.signature !== signature(svc, cfg) && (r.status === 'running' || r.status === 'starting')) r.restartNeeded = true;
   if (busy[svc.id]) r.status = busy[svc.id];
@@ -489,13 +511,16 @@ async function handle(req, res) {
   if (req.method === 'GET' && p === '/api/status') {
     const cfg = cfg0;
     const [ports, names] = await Promise.all([portTable(), processNames()]);
+    const t0 = Date.now();
+    const states = await Promise.all(cfg.services.map((s) => statusOf(s, cfg, ports, names)));
     const services = [];
-    for (const s of cfg.services) {
+    for (const [i, s] of cfg.services.entries()) {
       let resolvedStart = '';
       try { resolvedStart = maskSecrets(resolve(s.start, s, cfg, { hideFiles: true })); } catch (e) { resolvedStart = '설정 오류: ' + e.message; }
       services.push({ ...publicView(s), resolvedStart, cwdExists: (() => { try { return fs.existsSync(resolve(s.cwd, s, cfg)); } catch { return false; } })(),
-        referencedBy: referencesTo(s.id, cfg), state: await statusOf(s, cfg, ports, names) });
+        referencedBy: referencesTo(s.id, cfg), state: states[i] });
     }
+    res.setHeader('Server-Timing', `status;dur=${Date.now() - t0}`);
     return send(res, 200, { manager: cfg.manager, vars: cfg.vars, services, now: new Date().toISOString() });
   }
   if (req.method === 'GET' && p === '/api/ports/suggest') {
@@ -508,10 +533,11 @@ async function handle(req, res) {
   let m;
   if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/(start|stop|restart)$/)) && req.method === 'POST') {
     const [, id, act] = m;
-    if (act === 'stop') return send(res, 200, await stopService(id));
-    if (act === 'start') return send(res, 200, await startService(id));
+    const done = (r) => { portTable.reset(); delete statusCmdCache[id]; return send(res, 200, r); };   // 끝난 직후 화면이 옛 상태를 보지 않게
+    if (act === 'stop') return done(await stopService(id));
+    if (act === 'start') return done(await startService(id));
     await stopService(id);
-    return send(res, 200, await startService(id));
+    return done(await startService(id));
   }
   if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/log$/)) && req.method === 'GET') {
     const id = m[1];

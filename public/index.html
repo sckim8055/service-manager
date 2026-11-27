@@ -202,6 +202,7 @@ document.addEventListener('click', async (ev) => {
     const id = b.dataset.id, act = b.dataset.act;
     b.disabled = true;
     toast(`${id}: ${act === 'start' ? '시작' : act === 'stop' ? '종료' : '재시작'} 요청…`);
+    setTimeout(refresh, 300);   // 끝날 때까지 기다리지 않고 "시작 중/종료 중" 을 바로 보여 준다
     try { await api('POST', `/api/services/${id}/${act}`); toast(`${id}: 완료`); }
     catch (e) {
       if (e.data && e.data.portOwner) {
