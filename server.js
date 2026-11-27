@@ -85,9 +85,15 @@ function levelExtra(svc) {
   }
   return lv === 'debug' ? { args: (svc.debugArgs || '').trim(), env: svc.debugEnv || {} } : { args: '', env: {} };   // 예전 설정
 }
-function startCmd(svc) {
+// 빌드 결과가 있으면 다른 명령으로 시작: startBuilt + builtMarker(실행 폴더 기준 파일, 예: .next\\BUILD_ID).
+// (시작 명령 안에 if exist … else … 를 쓰면 출력을 logpipe 로 넘기는 파이프 안에서 cmd 가 제대로 실행하지 못한다 — 시험으로 확인)
+function builtNow(svc, cfg) {
+  if (!svc.startBuilt || !svc.builtMarker) return false;
+  try { return fs.existsSync(path.join(resolve(svc.cwd, svc, cfg), svc.builtMarker)); } catch { return false; }
+}
+function startCmd(svc, cfg) {
   const a = levelExtra(svc).args, extra = a ? ' ' + a : '';
-  let s = svc.start || '';
+  let s = (cfg && builtNow(svc, cfg) ? svc.startBuilt : svc.start) || '';
   for (const slot of ['{loglevel}', '{debug}']) if (s.includes(slot)) return s.split(slot).join(extra);
   return s + extra;
 }
@@ -222,7 +228,7 @@ function validateService(svc, cfg, originalId) {
   }
   // 템플릿이 풀리는지 미리 확인 (파일 내용은 읽지 않는다)
   const trial = { ...cfg, services: cfg.services.filter((s) => s.id !== originalId).concat([svc]) };
-  for (const field of [svc.cwd, startCmd(svc), svc.stop, svc.status, svc.build, ...(svc.preStart || []), ...(svc.postStop || []), ...Object.values(envWithLevel(svc))]) {
+  for (const field of [svc.cwd, svc.start, svc.startBuilt, svc.stop, svc.status, svc.build, ...(svc.preStart || []), ...(svc.postStop || []), ...Object.values(envWithLevel(svc))]) {
     try { resolve(field, svc, trial, { hideFiles: true }); } catch (e) { errs.push(e.message); }
   }
   return errs;
@@ -244,6 +250,8 @@ function normalize(input) {
     stop: String(input.stop || '').trim() || undefined,
     status: String(input.status || '').trim() || undefined,
     build: String(input.build || '').trim() || undefined,
+    startBuilt: String(input.startBuilt || '').trim() || undefined,
+    builtMarker: String(input.builtMarker || '').trim() || undefined,
     buildTimeout: Number(input.buildTimeout) || undefined,
     preStart: lines(input.preStart),
     postStop: lines(input.postStop),
@@ -299,7 +307,7 @@ async function statusOf(svc, cfg, ports, names) {
 }
 // 시작할 때의 포트·의존 포트를 기억해 두었다가, 바뀌면 "재시작 필요"로 보여준다.
 function signature(svc, cfg) {
-  try { return resolve(JSON.stringify({ s: startCmd(svc), e: envWithLevel(svc), p: svc.port }), svc, cfg, { hideFiles: true }); } catch { return ''; }
+  try { return resolve(JSON.stringify({ s: startCmd(svc, cfg), e: envWithLevel(svc), p: svc.port }), svc, cfg, { hideFiles: true }); } catch { return ''; }
 }
 
 // ---------------------------------------------------------------- 시작·종료
@@ -379,11 +387,11 @@ async function startService(id, chain = []) {
       if (r.code !== 0) throw httpError(500, `사전 명령 실패 (exit ${r.code}): ${maskSecrets(pre)} — 로그를 확인하세요`);
     }
     if (svc.type === 'command') {
-      const r = await runShell(resolve(startCmd(svc), svc, cfg), svc, cfg, fd);
+      const r = await runShell(resolve(startCmd(svc, cfg), svc, cfg), svc, cfg, fd);
       if (r.code !== 0) throw httpError(500, `시작 명령 실패 (exit ${r.code}) — 로그를 확인하세요`);
       state[id] = { startedAt: new Date().toISOString(), signature: signature(svc, cfg) };
     } else {
-      const cmd = resolve(startCmd(svc), svc, cfg);
+      const cmd = resolve(startCmd(svc, cfg), svc, cfg);
       ev(fd, `[manager] $ ${maskSecrets(cmd)}\n`);
       let pid;
       if (IS_WIN && !svc.window) {
@@ -609,7 +617,7 @@ async function handle(req, res) {
     const services = [];
     for (const [i, s] of cfg.services.entries()) {
       let resolvedStart = '';
-      try { resolvedStart = maskSecrets(resolve(startCmd(s), s, cfg, { hideFiles: true })); } catch (e) { resolvedStart = '설정 오류: ' + e.message; }
+      try { resolvedStart = maskSecrets(resolve(startCmd(s, cfg), s, cfg, { hideFiles: true })); } catch (e) { resolvedStart = '설정 오류: ' + e.message; }
       services.push({ ...publicView(s), resolvedStart, cwdExists: (() => { try { return fs.existsSync(resolve(s.cwd, s, cfg)); } catch { return false; } })(),
         referencedBy: referencesTo(s.id, cfg), state: states[i], buildState: builds[s.id] || null });
     }

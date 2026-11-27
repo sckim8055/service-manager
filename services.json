@@ -67,7 +67,7 @@
       "protocol": "tcp",
       "http": true,
       "cwd": "{WORKS}\\stockmgmt_02",
-      "start": "if exist .next\\BUILD_ID (\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next start -H 127.0.0.1 -p {port}) else (\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next dev --webpack -H 127.0.0.1 -p {port})",
+      "start": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next dev --webpack -H 127.0.0.1 -p {port}",
       "env": {
         "PATH+": "{NODE}",
         "NEXT_TELEMETRY_DISABLED": "1",
@@ -83,7 +83,9 @@
       "enabled": true,
       "startTimeout": 120,
       "build": "call \"{NODE}\\npm.cmd\" ci --no-audit --no-fund && \"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next build",
-      "buildTimeout": 900
+      "buildTimeout": 900,
+      "startBuilt": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next start -H 127.0.0.1 -p {port}",
+      "builtMarker": ".next\\BUILD_ID"
     },
     {
       "id": "soolb",
@@ -129,7 +131,7 @@
       "protocol": "tcp",
       "http": true,
       "cwd": "{WORKS}\\alcohal-shop-01\\web",
-      "start": "if exist .next\\BUILD_ID (\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next start -H 127.0.0.1 -p {port}) else (\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next dev -H 127.0.0.1 -p {port})",
+      "start": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next dev -H 127.0.0.1 -p {port}",
       "env": {
         "PATH+": "{NODE}",
         "API_BASE": "http://127.0.0.1:{port:soolb}",
@@ -143,7 +145,9 @@
       "enabled": true,
       "startTimeout": 120,
       "build": "call \"{NODE}\\npm.cmd\" ci --no-audit --no-fund && \"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next build",
-      "buildTimeout": 900
+      "buildTimeout": 900,
+      "startBuilt": "\"{NODE}\\node.exe\" node_modules\\next\\dist\\bin\\next start -H 127.0.0.1 -p {port}",
+      "builtMarker": ".next\\BUILD_ID"
     },
     {
       "id": "pg",

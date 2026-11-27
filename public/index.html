@@ -107,6 +107,8 @@
         <div class="hint">{port} 이 서비스 포트 · {port:id} 다른 서비스 포트 · {WORKS} {NODE} {PY314} 등 변수 · {file:경로} 파일 내용(비밀번호)</div>
         <label>종료 명령</label><textarea name="stop" placeholder="command 형만 (예: docker compose down)"></textarea>
         <label>빌드 명령</label><input type="text" name="build" placeholder="있으면 [빌드 후 재시작] 버튼이 생김. 예: &quot;{NODE}\node.exe&quot; node_modules\next\dist\bin\next build">
+        <label>빌드본 시작 명령</label><input type="text" name="startBuilt" placeholder="빌드 결과가 있을 때 대신 쓸 시작 명령 (예: next start …)">
+        <label>빌드 확인 파일</label><input type="text" name="builtMarker" placeholder=".next\BUILD_ID (실행 폴더 기준, 있으면 빌드본으로 시작)">
         <label>상태 확인 명령</label><input type="text" name="status" placeholder="포트 없는 command 형만. exit 0 이면 실행 중">
         <label>사전 명령</label><textarea name="preStart" placeholder="시작 전에 차례로 실행 (한 줄에 하나)"></textarea>
         <label>종료 후 명령</label><textarea name="postStop" placeholder="종료 뒤 실행 (한 줄에 하나)"></textarea>
@@ -357,7 +359,7 @@ function openEdit(s) {
   const v = s || { type: 'process', protocol: 'tcp', enabled: true, http: true, startTimeout: 120, cwd: '{WORKS}\\' };
   F.id.value = v.id || ''; F.name.value = v.name || ''; F.desc.value = v.desc || ''; F.subdomain.value = v.subdomain || '';
   F.type.value = v.type || 'process'; F.port.value = v.port ?? ''; F.protocol.value = v.protocol || 'tcp';
-  F.cwd.value = v.cwd || ''; F.start.value = v.start || ''; F.stop.value = v.stop || ''; F.status.value = v.status || ''; F.build.value = v.build || '';
+  F.cwd.value = v.cwd || ''; F.start.value = v.start || ''; F.stop.value = v.stop || ''; F.status.value = v.status || ''; F.build.value = v.build || ''; F.startBuilt.value = v.startBuilt || ''; F.builtMarker.value = v.builtMarker || '';
   F.preStart.value = (v.preStart || []).join('\n'); F.postStop.value = (v.postStop || []).join('\n');
   F.env.value = Object.entries(v.env || {}).map(([k, x]) => `${k}=${x}`).join('\n');
   F.dependsOn.value = (v.dependsOn || []).join(', '); F.startTimeout.value = v.startTimeout || 120; F.note.value = v.note || '';
@@ -375,7 +377,7 @@ F.onsubmit = async (ev) => {
   const body = {
     id: F.id.value, name: F.name.value, desc: F.desc.value, subdomain: F.subdomain.value, type: F.type.value,
     port: F.port.value === '' ? null : Number(F.port.value), protocol: F.protocol.value, cwd: F.cwd.value,
-    start: F.start.value, stop: F.stop.value, status: F.status.value, build: F.build.value, buildTimeout: editingSvc.buildTimeout, preStart: F.preStart.value, postStop: F.postStop.value,
+    start: F.start.value, stop: F.stop.value, status: F.status.value, build: F.build.value, startBuilt: F.startBuilt.value, builtMarker: F.builtMarker.value, buildTimeout: editingSvc.buildTimeout, preStart: F.preStart.value, postStop: F.postStop.value,
     env: F.env.value, dependsOn: F.dependsOn.value, startTimeout: Number(F.startTimeout.value), note: F.note.value,
     http: F.http.checked, window: F.window.checked, enabled: F.enabled.checked,
     logLevel: F.logLevel.value, levelArgs: F.levelArgs.value, levelEnv: F.levelEnv.value, levelMap: F.levelMap.value,
